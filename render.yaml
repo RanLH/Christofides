@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: christofides-tour-builder
+    runtime: python
+    plan: free
+    buildCommand: python -m compileall -q tsp_app.py
+    startCommand: python tsp_app.py
+    healthCheckPath: /
