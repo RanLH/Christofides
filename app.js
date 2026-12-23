@@ -23,6 +23,9 @@ let tool = "add";
 let dragging = -1;
 let requestVersion = 0;
 let solveTimer;
+let shortcutTimer;
+let shortcutFrame = 0;
+let animationVersion = 0;
 
 function setTool(nextTool) {
   tool = nextTool;
@@ -33,6 +36,8 @@ function setTool(nextTool) {
 }
 
 function setStep(nextStep) {
+  clearTimeout(shortcutTimer);
+  animationVersion += 1;
   step = nextStep;
   stepButtons.forEach((button, index) => {
     button.classList.toggle("active", index === step);
@@ -44,7 +49,11 @@ function setStep(nextStep) {
     status.textContent = labels[step];
     const stepDistances = result.steps.distances;
     const value = step === 2 ? stepDistances.euler : step === 3 ? stepDistances.shortcut : step === 4 ? stepDistances.final : null;
-    distance.textContent = value == null ? "-" : value.toFixed(1);
+    distance.textContent = step === 3 || value == null ? "-" : value.toFixed(1);
+  }
+  if (step === 3) {
+    startShortcutAnimation();
+    return;
   }
   draw();
 }
@@ -73,50 +82,145 @@ function drawEdges(edges, color, width = 2) {
   for (const [start, end] of edges) drawPath([start, end], color, false, width);
 }
 
-function drawEulerPath(indices) {
-  const traversals = new Map();
+function eulerTraversals(indices) {
+  const totals = new Map();
   for (let i = 0; i < indices.length - 1; i += 1) {
     const start = Math.min(indices[i], indices[i + 1]);
     const end = Math.max(indices[i], indices[i + 1]);
     const key = `${start}:${end}`;
-    traversals.set(key, { start, end, count: (traversals.get(key)?.count || 0) + 1 });
+    totals.set(key, (totals.get(key) || 0) + 1);
   }
 
-  context.strokeStyle = colors.purple;
-  context.lineWidth = 2;
-  for (const { start, end, count } of traversals.values()) {
-    const a = points[start];
-    const b = points[end];
-    if (count === 1) {
-      drawPath([start, end], colors.purple);
-      continue;
-    }
+  const visits = new Map();
+  return indices.slice(0, -1).map((start, index) => {
+    const end = indices[index + 1];
+    const key = `${Math.min(start, end)}:${Math.max(start, end)}`;
+    const visit = visits.get(key) || 0;
+    visits.set(key, visit + 1);
+    return { start, end, side: totals.get(key) > 1 ? (visit % 2 ? 1 : -1) : 0 };
+  });
+}
 
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const length = Math.hypot(dx, dy);
-    if (length === 0) {
-      context.beginPath();
-      context.arc(a.x + 14, a.y, 14, 0, Math.PI * 2);
-      context.stroke();
-      continue;
-    }
+function drawEulerTraversal(traversal, color, order = null) {
+  const { start, end, side } = traversal;
+  const a = points[start];
+  const b = points[end];
+  const canonicalA = points[Math.min(start, end)];
+  const canonicalB = points[Math.max(start, end)];
+  const canonicalDx = canonicalB.x - canonicalA.x;
+  const canonicalDy = canonicalB.y - canonicalA.y;
+  const length = Math.hypot(canonicalDx, canonicalDy);
+  context.strokeStyle = color;
+  context.lineWidth = order == null ? 1.5 : 2.5;
+  if (length === 0) {
+    context.beginPath();
+    context.arc(a.x + 14, a.y, 14, 0, Math.PI * 2);
+    context.stroke();
+    return;
+  }
 
-    const bulge = Math.min(40, Math.max(18, length * 0.22));
-    const middleX = (a.x + b.x) / 2;
-    const middleY = (a.y + b.y) / 2;
-    for (const side of [-1, 1]) {
-      context.beginPath();
-      context.moveTo(a.x, a.y);
-      context.quadraticCurveTo(
-        middleX + side * (-dy / length) * bulge,
-        middleY + side * (dx / length) * bulge,
-        b.x,
-        b.y,
-      );
-      context.stroke();
+  const normalX = -canonicalDy / length;
+  const normalY = canonicalDx / length;
+  const bulge = Math.min(40, Math.max(18, length * 0.22));
+  const controlX = (a.x + b.x) / 2 + side * normalX * bulge;
+  const controlY = (a.y + b.y) / 2 + side * normalY * bulge;
+  context.beginPath();
+  context.moveTo(a.x, a.y);
+  context.quadraticCurveTo(controlX, controlY, b.x, b.y);
+  context.stroke();
+  if (order == null) return;
+
+  const t = 0.64;
+  const x = (1 - t) ** 2 * a.x + 2 * (1 - t) * t * controlX + t ** 2 * b.x;
+  const y = (1 - t) ** 2 * a.y + 2 * (1 - t) * t * controlY + t ** 2 * b.y;
+  const tx = (1 - t) * (controlX - a.x) + t * (b.x - controlX);
+  const ty = (1 - t) * (controlY - a.y) + t * (b.y - controlY);
+  const tangentLength = Math.hypot(tx, ty);
+  const ux = tx / tangentLength;
+  const uy = ty / tangentLength;
+  context.fillStyle = color;
+  context.beginPath();
+  context.moveTo(x + ux * 8, y + uy * 8);
+  context.lineTo(x - ux * 5 - uy * 5, y - uy * 5 + ux * 5);
+  context.lineTo(x - ux * 5 + uy * 5, y - uy * 5 - ux * 5);
+  context.closePath();
+  context.fill();
+
+  const labelX = (a.x + 2 * controlX + b.x) / 4 + normalX * (side || 1) * 13;
+  const labelY = (a.y + 2 * controlY + b.y) / 4 + normalY * (side || 1) * 13;
+  context.beginPath();
+  context.arc(labelX, labelY, 11, 0, Math.PI * 2);
+  context.fillStyle = "white";
+  context.fill();
+  context.strokeStyle = color;
+  context.lineWidth = 1.5;
+  context.stroke();
+  context.fillStyle = color;
+  context.font = "bold 11px system-ui, sans-serif";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(String(order), labelX, labelY);
+  context.textAlign = "start";
+  context.textBaseline = "alphabetic";
+}
+
+function drawEulerPath(indices) {
+  eulerTraversals(indices).forEach((traversal, index) => {
+    drawEulerTraversal(traversal, colors.purple, index + 1);
+  });
+}
+
+function shortcutProgress() {
+  const path = result.steps.eulerPath;
+  const seen = new Set();
+  const kept = [];
+  for (const vertex of path.slice(0, shortcutFrame + 1)) {
+    if (!seen.has(vertex)) {
+      seen.add(vertex);
+      kept.push(vertex);
     }
   }
+  return kept;
+}
+
+function updateShortcutStatus() {
+  const path = result.steps.eulerPath;
+  const vertex = path[shortcutFrame];
+  const kept = shortcutProgress();
+  const repeated = path.indexOf(vertex) !== shortcutFrame;
+  const done = shortcutFrame === path.length - 1;
+  if (done) {
+    status.textContent = `Shortcut complete: ${kept.length} points, ${path.length - kept.length} repeated visits skipped.`;
+    distance.textContent = result.steps.distances.shortcut.toFixed(1);
+  } else if (repeated) {
+    status.textContent = `Skipped point ${vertex + 1}: already visited.`;
+  } else {
+    status.textContent = `Kept point ${vertex + 1} (${kept.length} of ${points.length}).`;
+  }
+}
+
+function startShortcutAnimation() {
+  shortcutFrame = 0;
+  const version = animationVersion;
+  updateShortcutStatus();
+  draw();
+  const path = result.steps.eulerPath;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || path.length <= 1) {
+    shortcutFrame = path.length - 1;
+    updateShortcutStatus();
+    draw();
+    return;
+  }
+  const advance = () => {
+    if (version !== animationVersion || step !== 3) return;
+    shortcutFrame += 1;
+    updateShortcutStatus();
+    draw();
+    if (shortcutFrame < path.length - 1) {
+      shortcutTimer = setTimeout(advance, 480);
+    }
+  };
+  shortcutTimer = setTimeout(advance, 480);
 }
 
 function draw() {
@@ -127,7 +231,15 @@ function draw() {
     if (step <= 1) drawEdges(details.mstEdges, colors.blue);
     if (step === 1) drawEdges(details.matchingEdges, colors.orange, 3);
     if (step === 2) drawEulerPath(details.eulerPath);
-    if (step === 3) drawPath(details.shortcutPath, colors.orange, true, 3);
+    if (step === 3) {
+      const traversals = eulerTraversals(details.eulerPath);
+      traversals.forEach(traversal => drawEulerTraversal(traversal, "#c6b8e5"));
+      const kept = shortcutProgress();
+      drawPath(kept, colors.orange, shortcutFrame === details.eulerPath.length - 1, 3);
+      if (shortcutFrame > 0) {
+        drawEulerTraversal(traversals[shortcutFrame - 1], colors.purple, shortcutFrame);
+      }
+    }
     if (step === 4) {
       const remaining = new Set(points.map((_, index) => index));
       const order = result.tour.map(point => {
@@ -151,10 +263,21 @@ function draw() {
     context.font = "12px system-ui, sans-serif";
     context.fillText(String(index + 1), point.x + 10, point.y - 8);
   });
+  if (result && step === 3) {
+    const vertex = result.steps.eulerPath[shortcutFrame];
+    const point = points[vertex];
+    context.beginPath();
+    context.arc(point.x, point.y, 13, 0, Math.PI * 2);
+    context.strokeStyle = result.steps.eulerPath.indexOf(vertex) === shortcutFrame ? colors.orange : colors.red;
+    context.lineWidth = 3;
+    context.stroke();
+  }
 }
 
 function scheduleSolve() {
   clearTimeout(solveTimer);
+  clearTimeout(shortcutTimer);
+  animationVersion += 1;
   requestVersion += 1;
   result = null;
   step = -1;
