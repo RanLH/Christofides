@@ -73,6 +73,52 @@ function drawEdges(edges, color, width = 2) {
   for (const [start, end] of edges) drawPath([start, end], color, false, width);
 }
 
+function drawEulerPath(indices) {
+  const traversals = new Map();
+  for (let i = 0; i < indices.length - 1; i += 1) {
+    const start = Math.min(indices[i], indices[i + 1]);
+    const end = Math.max(indices[i], indices[i + 1]);
+    const key = `${start}:${end}`;
+    traversals.set(key, { start, end, count: (traversals.get(key)?.count || 0) + 1 });
+  }
+
+  context.strokeStyle = colors.purple;
+  context.lineWidth = 2;
+  for (const { start, end, count } of traversals.values()) {
+    const a = points[start];
+    const b = points[end];
+    if (count === 1) {
+      drawPath([start, end], colors.purple);
+      continue;
+    }
+
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const length = Math.hypot(dx, dy);
+    if (length === 0) {
+      context.beginPath();
+      context.arc(a.x + 14, a.y, 14, 0, Math.PI * 2);
+      context.stroke();
+      continue;
+    }
+
+    const bulge = Math.min(40, Math.max(18, length * 0.22));
+    const middleX = (a.x + b.x) / 2;
+    const middleY = (a.y + b.y) / 2;
+    for (const side of [-1, 1]) {
+      context.beginPath();
+      context.moveTo(a.x, a.y);
+      context.quadraticCurveTo(
+        middleX + side * (-dy / length) * bulge,
+        middleY + side * (dx / length) * bulge,
+        b.x,
+        b.y,
+      );
+      context.stroke();
+    }
+  }
+}
+
 function draw() {
   const { width, height } = canvas.getBoundingClientRect();
   context.clearRect(0, 0, width, height);
@@ -80,7 +126,7 @@ function draw() {
     const details = result.steps;
     if (step <= 1) drawEdges(details.mstEdges, colors.blue);
     if (step === 1) drawEdges(details.matchingEdges, colors.orange, 3);
-    if (step === 2) drawPath(details.eulerPath, colors.purple);
+    if (step === 2) drawEulerPath(details.eulerPath);
     if (step === 3) drawPath(details.shortcutPath, colors.orange, true, 3);
     if (step === 4) {
       const remaining = new Set(points.map((_, index) => index));
