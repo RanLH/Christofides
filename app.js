@@ -29,6 +29,9 @@ let finalTimer;
 let finalFrame;
 let finalAnimation = null;
 let animationVersion = 0;
+const finalHighlightPauseMs = 1200;
+const finalFadeDurationMs = 1800;
+const finalBetweenSwapsMs = 600;
 
 function stopFinalAnimation() {
   clearTimeout(finalTimer);
@@ -273,10 +276,11 @@ function drawFinalTour() {
     }
   }
   const { outgoing, incoming } = swapEdges(swap);
-  context.globalAlpha = phase === "highlight" ? 1 : 1 - progress;
+  const fade = progress * progress * (3 - 2 * progress);
+  context.globalAlpha = phase === "highlight" ? 1 : 1 - fade;
   drawEdges(outgoing, "#dc2626", 5);
   if (phase === "transition") {
-    context.globalAlpha = progress;
+    context.globalAlpha = fade;
     drawEdges(incoming, colors.green, 5);
   }
   context.globalAlpha = 1;
@@ -303,9 +307,10 @@ function startFinalAnimation() {
     finalTimer = setTimeout(() => {
       const started = performance.now();
       finalAnimation.phase = "transition";
+      status.textContent = `Edge swap ${finalAnimation.index + 1} of ${swaps.length}: fading old edges out and new edges in.`;
       const fade = now => {
         if (version !== animationVersion || step !== 4) return;
-        finalAnimation.progress = Math.min(1, (now - started) / 800);
+        finalAnimation.progress = Math.min(1, (now - started) / finalFadeDurationMs);
         draw();
         if (finalAnimation.progress < 1) {
           finalFrame = requestAnimationFrame(fade);
@@ -318,7 +323,7 @@ function startFinalAnimation() {
         distance.textContent = tourLength(finalAnimation.order).toFixed(1);
         draw();
         if (finalAnimation.index < swaps.length) {
-          finalTimer = setTimeout(highlight, 350);
+          finalTimer = setTimeout(highlight, finalBetweenSwapsMs);
         } else {
           finalAnimation = null;
           status.textContent = `Improved tour: ${swaps.length} edge swaps complete.`;
@@ -327,7 +332,7 @@ function startFinalAnimation() {
         }
       };
       finalFrame = requestAnimationFrame(fade);
-    }, 700);
+    }, finalHighlightPauseMs);
   };
   highlight();
 }
