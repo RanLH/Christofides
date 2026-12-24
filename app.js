@@ -25,7 +25,16 @@ let requestVersion = 0;
 let solveTimer;
 let shortcutTimer;
 let shortcutFrame = 0;
+let finalTimer;
+let finalFrame;
+let finalAnimation = null;
 let animationVersion = 0;
+
+function stopFinalAnimation() {
+  clearTimeout(finalTimer);
+  cancelAnimationFrame(finalFrame);
+  finalAnimation = null;
+}
 
 function setTool(nextTool) {
   tool = nextTool;
@@ -37,6 +46,7 @@ function setTool(nextTool) {
 
 function setStep(nextStep) {
   clearTimeout(shortcutTimer);
+  stopFinalAnimation();
   animationVersion += 1;
   step = nextStep;
   stepButtons.forEach((button, index) => {
@@ -53,6 +63,10 @@ function setStep(nextStep) {
   }
   if (step === 3) {
     startShortcutAnimation();
+    return;
+  }
+  if (step === 4) {
+    startFinalAnimation();
     return;
   }
   draw();
@@ -223,6 +237,101 @@ function startShortcutAnimation() {
   shortcutTimer = setTimeout(advance, 480);
 }
 
+function tourLength(order) {
+  if (order.length < 2) return 0;
+  return order.reduce((total, vertex, index) => {
+    const a = points[vertex];
+    const b = points[order[(index + 1) % order.length]];
+    return total + Math.hypot(a.x - b.x, a.y - b.y);
+  }, 0);
+}
+
+function swapEdges(swap) {
+  const { order, i, k } = swap;
+  const a = order[i];
+  const b = order[(i + 1) % order.length];
+  const c = order[k];
+  const d = order[(k + 1) % order.length];
+  return { outgoing: [[a, b], [c, d]], incoming: [[a, c], [b, d]] };
+}
+
+function drawFinalTour() {
+  const details = result.steps;
+  if (!finalAnimation) {
+    drawPath(details.finalPath, colors.green, true, 3);
+    return;
+  }
+  const { order, index, phase, progress } = finalAnimation;
+  if (phase === "between") {
+    drawPath(order, colors.green, true, 3);
+    return;
+  }
+  const swap = details.twoOptSwaps[index];
+  for (let edge = 0; edge < order.length; edge += 1) {
+    if (edge !== swap.i && edge !== swap.k) {
+      drawPath([order[edge], order[(edge + 1) % order.length]], colors.green, false, 3);
+    }
+  }
+  const { outgoing, incoming } = swapEdges(swap);
+  context.globalAlpha = phase === "highlight" ? 1 : 1 - progress;
+  drawEdges(outgoing, "#dc2626", 5);
+  if (phase === "transition") {
+    context.globalAlpha = progress;
+    drawEdges(incoming, colors.green, 5);
+  }
+  context.globalAlpha = 1;
+}
+
+function startFinalAnimation() {
+  const swaps = result.steps.twoOptSwaps;
+  if (!swaps.length || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    status.textContent = swaps.length ? `Improved tour: ${swaps.length} edge swaps.` : "Final tour: no edge swaps needed.";
+    draw();
+    return;
+  }
+
+  const version = animationVersion;
+  finalAnimation = { order: [...result.steps.shortcutPath], index: 0, phase: "highlight", progress: 0 };
+  distance.textContent = tourLength(finalAnimation.order).toFixed(1);
+
+  const highlight = () => {
+    if (version !== animationVersion || step !== 4) return;
+    finalAnimation.phase = "highlight";
+    finalAnimation.progress = 0;
+    status.textContent = `Edge swap ${finalAnimation.index + 1} of ${swaps.length}: highlighted edges will be replaced.`;
+    draw();
+    finalTimer = setTimeout(() => {
+      const started = performance.now();
+      finalAnimation.phase = "transition";
+      const fade = now => {
+        if (version !== animationVersion || step !== 4) return;
+        finalAnimation.progress = Math.min(1, (now - started) / 800);
+        draw();
+        if (finalAnimation.progress < 1) {
+          finalFrame = requestAnimationFrame(fade);
+          return;
+        }
+        const { i, k } = swaps[finalAnimation.index];
+        finalAnimation.order.splice(i + 1, k - i, ...finalAnimation.order.slice(i + 1, k + 1).reverse());
+        finalAnimation.index += 1;
+        finalAnimation.phase = "between";
+        distance.textContent = tourLength(finalAnimation.order).toFixed(1);
+        draw();
+        if (finalAnimation.index < swaps.length) {
+          finalTimer = setTimeout(highlight, 350);
+        } else {
+          finalAnimation = null;
+          status.textContent = `Improved tour: ${swaps.length} edge swaps complete.`;
+          distance.textContent = result.steps.distances.final.toFixed(1);
+          draw();
+        }
+      };
+      finalFrame = requestAnimationFrame(fade);
+    }, 700);
+  };
+  highlight();
+}
+
 function draw() {
   const { width, height } = canvas.getBoundingClientRect();
   context.clearRect(0, 0, width, height);
@@ -241,13 +350,7 @@ function draw() {
       }
     }
     if (step === 4) {
-      const remaining = new Set(points.map((_, index) => index));
-      const order = result.tour.map(point => {
-        const index = [...remaining].find(i => points[i].x === point.x && points[i].y === point.y);
-        remaining.delete(index);
-        return index;
-      });
-      drawPath(order, colors.green, true, 3);
+      drawFinalTour();
     }
   }
   points.forEach((point, index) => {
@@ -277,6 +380,7 @@ function draw() {
 function scheduleSolve() {
   clearTimeout(solveTimer);
   clearTimeout(shortcutTimer);
+  stopFinalAnimation();
   animationVersion += 1;
   requestVersion += 1;
   result = null;

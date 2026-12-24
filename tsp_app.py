@@ -147,25 +147,12 @@ def eulerian_tour(edges, start=0):
     return list(reversed(path))
 
 
-def shortcut_to_tsp_tour(euler_path, points):
-    seen = set()
-    tour = []
-
-    for vertex in euler_path:
-        if vertex in seen:
-            continue
-
-        seen.add(vertex)
-        tour.append(points[vertex])
-
-    return tour
-
-
-def improve_with_two_opt(tour):
-    if len(tour) < 4:
-        return tour
-
+def improve_with_two_opt(tour, points):
     best = list(tour)
+    swaps = []
+    if len(best) < 4:
+        return best, swaps
+
     improved = True
 
     while improved:
@@ -181,14 +168,15 @@ def improve_with_two_opt(tour):
                 b = best[(i + 1) % point_count]
                 c = best[k]
                 d = best[(k + 1) % point_count]
-                current = distance(a, b) + distance(c, d)
-                proposed = distance(a, c) + distance(b, d)
+                current = distance(points[a], points[b]) + distance(points[c], points[d])
+                proposed = distance(points[a], points[c]) + distance(points[b], points[d])
 
                 if proposed + 0.001 < current:
+                    swaps.append({"order": list(best), "i": i, "k": k})
                     best[i + 1 : k + 1] = reversed(best[i + 1 : k + 1])
                     improved = True
 
-    return best
+    return best, swaps
 
 
 def shortcut_indices(euler_path):
@@ -216,6 +204,8 @@ def christofides_details(points):
             "multigraph_edges": [],
             "euler_path": basic_indices,
             "shortcut_path": basic_indices,
+            "final_path": basic_indices,
+            "two_opt_swaps": [],
             "tour": list(points),
             "step_distances": {
                 "euler": basic_distance,
@@ -231,8 +221,8 @@ def christofides_details(points):
     multigraph_edges = mst_edges + matching_edges
     euler_path = eulerian_tour(multigraph_edges)
     shortcut_path = shortcut_indices(euler_path)
-    shortcut_tour = shortcut_to_tsp_tour(euler_path, points)
-    final_tour = improve_with_two_opt(shortcut_tour)
+    final_path, two_opt_swaps = improve_with_two_opt(shortcut_path, points)
+    final_tour = [points[index] for index in final_path]
 
     return {
         "mst_edges": mst_edges,
@@ -241,6 +231,8 @@ def christofides_details(points):
         "multigraph_edges": multigraph_edges,
         "euler_path": euler_path,
         "shortcut_path": shortcut_path,
+        "final_path": final_path,
+        "two_opt_swaps": two_opt_swaps,
         "tour": final_tour,
         "step_distances": {
             "euler": path_distance(euler_path, points),
@@ -282,6 +274,8 @@ def solve_tsp(points):
             "multigraphEdges": details["multigraph_edges"],
             "eulerPath": details["euler_path"],
             "shortcutPath": details["shortcut_path"],
+            "finalPath": details["final_path"],
+            "twoOptSwaps": details["two_opt_swaps"],
             "distances": details["step_distances"],
         },
     }
